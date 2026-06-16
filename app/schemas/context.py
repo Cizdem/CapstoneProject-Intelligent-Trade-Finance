@@ -66,6 +66,9 @@ class ContextPacket(TFBaseModel):
     lc_terms: LCTerms = Field(default_factory=LCTerms)
     parties: list[Party] = Field(default_factory=list)
     shipment: ShipmentParams = Field(default_factory=ShipmentParams)
+    presentation_date: str | None = Field(
+        default=None, description="Date documents were presented (from manifest); drives the 21-day rule",
+    )
     applicable_rules: list[str] = Field(
         default_factory=lambda: ["UCP600"],
         description="Rule sets in force, e.g. UCP600, eUCP",

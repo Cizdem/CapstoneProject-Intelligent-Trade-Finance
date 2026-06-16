@@ -233,21 +233,79 @@ def make_sanctions_bundle(base: Path) -> Path:
     return d
 
 
+def make_currency_mismatch_bundle(base: Path) -> Path:
+    """Scenario: invoice currency (EUR) differs from L/C currency (USD)."""
+    d = base / "bundle_04_currency_mismatch"
+    d.mkdir(parents=True, exist_ok=True)
+    bad_inv = INVOICE_TEXT.replace("Total Amount: USD 100,000.00", "Total Amount: EUR 100,000.00")
+    for name, text in _DOCS.items():
+        _write_text_pdf(d / name, bad_inv if name == "invoice.pdf" else text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_04_currency_mismatch"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_name_variation_bundle(base: Path) -> Path:
+    """Scenario: invoice seller name differs from L/C beneficiary beyond the
+    fuzzy threshold (tests cross-document party matching)."""
+    d = base / "bundle_05_name_variation"
+    d.mkdir(parents=True, exist_ok=True)
+    bad_inv = INVOICE_TEXT.replace("Seller (Beneficiary): Acme Trading Co",
+                                   "Seller (Beneficiary): Globex Industrial Exports Ltd")
+    for name, text in _DOCS.items():
+        _write_text_pdf(d / name, bad_inv if name == "invoice.pdf" else text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_05_name_variation"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_late_presentation_bundle(base: Path) -> Path:
+    """Scenario 7: documents presented more than 21 days after shipment
+    (UCP 600 Art. 14c). Presentation date comes from the manifest."""
+    d = base / "bundle_07_late_presentation"
+    d.mkdir(parents=True, exist_ok=True)
+    for name, text in _DOCS.items():
+        _write_text_pdf(d / name, text)  # clean docs; lateness is in the manifest
+    manifest = (MANIFEST.replace("bundle_01_clean", "bundle_07_late_presentation")
+                + "presentation_date: 2024-02-14\n")  # shipped 2024-01-20 -> 25 days > 21
+    (d / "manifest.yaml").write_text(manifest, encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_multi_discrepancy_bundle(base: Path) -> Path:
+    """Scenario 9: several discrepancies at once (amount over tolerance +
+    B/L after expiry + currency mismatch)."""
+    d = base / "bundle_09_multi_discrepancy"
+    d.mkdir(parents=True, exist_ok=True)
+    bad_inv = INVOICE_TEXT.replace("Total Amount: USD 100,000.00", "Total Amount: EUR 130,000.00")
+    bad_bol = BOL_TEXT.replace("Shipped on Board Date: 2024-01-20", "Shipped on Board Date: 2024-03-01")
+    for name, text in _DOCS.items():
+        if name == "invoice.pdf":
+            _write_text_pdf(d / name, bad_inv)
+        elif name == "bill_of_lading.pdf":
+            _write_text_pdf(d / name, bad_bol)
+        else:
+            _write_text_pdf(d / name, text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_09_multi_discrepancy"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="tests/bundles", help="base output directory")
     args = ap.parse_args()
     base = Path(args.out)
     base.mkdir(parents=True, exist_ok=True)
-    lc = make_lc_only(base)
-    clean = make_clean_bundle(base)
-    bl_expiry = make_bl_expiry_bundle(base)
-    tol = make_amount_tolerance_bundle(base)
-    sanc = make_sanctions_bundle(base)
-    low_ocr = make_low_ocr_bundle(base)
+    builders = [
+        make_lc_only, make_clean_bundle, make_bl_expiry_bundle, make_currency_mismatch_bundle,
+        make_name_variation_bundle, make_sanctions_bundle, make_late_presentation_bundle,
+        make_low_ocr_bundle, make_multi_discrepancy_bundle, make_amount_tolerance_bundle,
+    ]
     print("Wrote:")
-    for p in (lc, clean, bl_expiry, tol, sanc, low_ocr):
-        print("  ", p)
+    for b in builders:
+        print("  ", b(base))
 
 
 if __name__ == "__main__":

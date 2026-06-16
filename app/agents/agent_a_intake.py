@@ -282,6 +282,7 @@ def run_agent_a(input_path: str | Path, run_dir: str | Path | None = None) -> di
         lc_terms=lc_terms,
         parties=parties,
         shipment=shipment,
+        presentation_date=normalize_date(manifest.get("presentation_date")),
         applicable_rules=["UCP600"] + (["eUCP"] if jurisdiction else []),
         risk_flags=risk_flags,
     )
