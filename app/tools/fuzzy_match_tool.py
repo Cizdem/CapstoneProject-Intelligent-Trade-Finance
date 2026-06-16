@@ -19,6 +19,12 @@ def similarity(a: str | None, b: str | None) -> float:
     return float(fuzz.token_sort_ratio(_norm(a), _norm(b)))
 
 
+def set_similarity(a: str | None, b: str | None) -> float:
+    """Token-set ratio (0..100). Subset-aware: handles suffixes like
+    'Ltd'/'Co'/'LLC' — better for entity/sanctions name screening."""
+    return float(fuzz.token_set_ratio(_norm(a), _norm(b)))
+
+
 def is_match(a: str | None, b: str | None, threshold: float = 85.0) -> bool:
     """True if the two strings score at/above the threshold (0..100)."""
     return similarity(a, b) >= threshold

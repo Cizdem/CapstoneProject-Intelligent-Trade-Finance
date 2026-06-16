@@ -45,8 +45,20 @@ class Metrics(TFBaseModel):
     low_confidence_count: int = 0
     discrepancy_count: int = 0
     sanctions_hit_count: int = 0
+    discrepancy_rate: Optional[float] = Field(
+        default=None, description="discrepancies per document processed"
+    )
+    throughput: Optional[float] = Field(
+        default=None, description="documents per second (reporting only)"
+    )
     extraction_accuracy: Optional[float] = Field(
         default=None, ge=0.0, le=1.0, description="vs. ground truth when available"
+    )
+    discrepancy_rate: Optional[float] = Field(
+        default=None, description="discrepancies per document"
+    )
+    throughput_docs_per_sec: Optional[float] = Field(
+        default=None, description="documents processed per second"
     )
     processing_seconds: Optional[float] = Field(
         default=None, description="For reporting only; never used in decision logic"

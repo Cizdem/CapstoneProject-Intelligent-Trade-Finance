@@ -11,6 +11,7 @@ presentation_period_days: 21       # days to present after shipment (UCP 600 Art
 # --- Extraction / OCR ---
 low_confidence_cutoff: 0.75        # below this, a field is flagged for manual review / LLM fallback
 ocr_quality_cutoff: 0.60           # below this text-quality score, route the page to OCR
+ocr_field_confidence_ceiling: 0.70 # OCR-sourced fields are capped below the cutoff (scanned => verify)
 
 # --- Matching ---
 fuzzy:

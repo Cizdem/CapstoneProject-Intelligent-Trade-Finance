@@ -1,0 +1,16 @@
+bundle_id: bundle_08_low_ocr
+jurisdiction: eu
+documents:
+  - file: lc.pdf
+    type: letter_of_credit
+  - file: invoice.pdf
+    type: commercial_invoice
+  - file: bill_of_lading.pdf
+    type: bill_of_lading
+  - file: packing_list.pdf
+    type: packing_list
+  - file: certificate_of_origin.pdf
+    type: certificate_of_origin
+  - file: inspection_certificate.pdf
+    type: inspection_certificate
+sanctions_policy: sanctions_policy.yaml

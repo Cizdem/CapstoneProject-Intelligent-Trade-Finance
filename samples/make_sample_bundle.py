@@ -1,0 +1,254 @@
+"""Generate synthetic Trade Bundles for development and tests.
+
+Produces born-digital PDFs (real text layer) with predictable content so the
+rules/extraction have something deterministic to work on, plus one image-only
+"scanned" PDF to exercise the OCR routing path. Run:
+
+    python samples/make_sample_bundle.py
+    python samples/make_sample_bundle.py --out tests/bundles
+
+Outputs (under the chosen base dir):
+    lc_only/lc_only_001.pdf
+    bundle_01_clean/   (lc, invoice, bill_of_lading, packing_list, cert_of_origin,
+                        inspection_certificate, manifest.yaml, sanctions_policy.yaml)
+    bundle_08_low_ocr/ (same set but the invoice is an image-only scan)
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import fitz  # PyMuPDF
+
+# --------------------------------------------------------------------------- #
+# Document text templates (clean, consistent values across the bundle)
+# --------------------------------------------------------------------------- #
+LC_TEXT = """IRREVOCABLE DOCUMENTARY CREDIT
+Issuing Bank: First Commercial Bank
+L/C Number: LC-2024-00177
+Date of Issue: 2024-01-05
+Expiry Date: 2024-02-15
+Credit Amount: USD 100,000.00
+Applicant: Northwind Imports Ltd
+Beneficiary: Acme Trading Co
+Port of Loading: Shanghai
+Port of Discharge: Rotterdam
+Latest Shipment Date: 2024-01-25
+Partial Shipment: prohibited
+Transhipment: prohibited
+Presentation Period: 21 days
+Goods: 1000 units cotton t-shirts
+"""
+
+INVOICE_TEXT = """COMMERCIAL INVOICE
+Invoice No: INV-5567
+Seller (Beneficiary): Acme Trading Co
+Buyer (Applicant): Northwind Imports Ltd
+Description of Goods: 1000 units cotton t-shirts
+Unit Price: USD 100.00
+Total Amount: USD 100,000.00
+"""
+
+BOL_TEXT = """BILL OF LADING
+B/L No: BL-99812
+Shipper: Acme Trading Co
+Consignee: Northwind Imports Ltd
+Port of Loading: Shanghai
+Port of Discharge: Rotterdam
+Shipped on Board Date: 2024-01-20
+Description: 1000 units cotton t-shirts
+"""
+
+PACKING_TEXT = """PACKING LIST
+Seller: Acme Trading Co
+Number of Packages: 50 cartons
+Net Weight: 500 kg
+Gross Weight: 560 kg
+Description: 1000 units cotton t-shirts
+"""
+
+COO_TEXT = """CERTIFICATE OF ORIGIN
+Country of Origin: China
+Exporter: Acme Trading Co
+Chamber of Commerce: Shanghai CoC
+Description: 1000 units cotton t-shirts
+"""
+
+INSPECTION_TEXT = """INSPECTION CERTIFICATE
+Pre-shipment Inspection
+Inspected for: Northwind Imports Ltd
+Result: Goods conform to specification
+Description: 1000 units cotton t-shirts
+"""
+
+MANIFEST = """bundle_id: bundle_01_clean
+jurisdiction: eu
+documents:
+  - file: lc.pdf
+    type: letter_of_credit
+  - file: invoice.pdf
+    type: commercial_invoice
+  - file: bill_of_lading.pdf
+    type: bill_of_lading
+  - file: packing_list.pdf
+    type: packing_list
+  - file: certificate_of_origin.pdf
+    type: certificate_of_origin
+  - file: inspection_certificate.pdf
+    type: inspection_certificate
+sanctions_policy: sanctions_policy.yaml
+"""
+
+SANCTIONS_POLICY = """# Per-bundle sanctions policy override (transaction-specific).
+sanctions:
+  match_threshold: 90
+"""
+
+_DOCS = {
+    "lc.pdf": LC_TEXT,
+    "invoice.pdf": INVOICE_TEXT,
+    "bill_of_lading.pdf": BOL_TEXT,
+    "packing_list.pdf": PACKING_TEXT,
+    "certificate_of_origin.pdf": COO_TEXT,
+    "inspection_certificate.pdf": INSPECTION_TEXT,
+}
+
+
+def _write_text_pdf(path: Path, text: str) -> None:
+    """Born-digital PDF with a real, selectable text layer."""
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 60), text, fontsize=11, fontname="helv")
+    doc.save(path)
+    doc.close()
+
+
+def _write_scanned_pdf(path: Path, text: str) -> None:
+    """Image-only, MODERATELY degraded PDF. Goal: no text layer, OCR confidence
+    dips below the low-confidence cutoff (so fields flag for review and the LLM
+    fallback fires) but the text stays legible enough that the LLM can recover
+    it. Too much noise => OCR returns garbage the model can't read; too little
+    => confidence stays high and the fallback never triggers."""
+    import io as _io
+
+    from PIL import Image, ImageFilter
+
+    tmp = fitz.open()
+    page = tmp.new_page()
+    page.insert_text((50, 60), text, fontsize=12, fontname="helv")
+    pix = page.get_pixmap(dpi=110)
+    tmp.close()
+
+    img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples).convert("L")
+    # Light blur: keeps OCR text legible (so the LLM fallback can recover it).
+    # The image-only PDF has no text layer, so it routes to OCR regardless; the
+    # low-confidence FLAG comes from the policy's OCR confidence ceiling, not from
+    # destroying legibility. This makes scenario 8 reproducible across machines.
+    img = img.filter(ImageFilter.GaussianBlur(radius=0.7))
+
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG")
+
+    out = fitz.open()
+    opage = out.new_page(width=pix.width, height=pix.height)
+    opage.insert_image(opage.rect, stream=buf.getvalue())
+    out.save(path)
+    out.close()
+
+
+def make_lc_only(base: Path) -> Path:
+    d = base / "lc_only"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / "lc_only_001.pdf"
+    _write_text_pdf(p, LC_TEXT)
+    return p
+
+
+def make_clean_bundle(base: Path) -> Path:
+    d = base / "bundle_01_clean"
+    d.mkdir(parents=True, exist_ok=True)
+    for name, text in _DOCS.items():
+        _write_text_pdf(d / name, text)
+    (d / "manifest.yaml").write_text(MANIFEST, encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_low_ocr_bundle(base: Path) -> Path:
+    d = base / "bundle_08_low_ocr"
+    d.mkdir(parents=True, exist_ok=True)
+    for name, text in _DOCS.items():
+        if name == "invoice.pdf":
+            _write_scanned_pdf(d / name, INVOICE_TEXT)  # image-only → OCR path
+        else:
+            _write_text_pdf(d / name, text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_08_low_ocr"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_bl_expiry_bundle(base: Path) -> Path:
+    """Scenario 2: B/L shipped-on-board date AFTER the L/C expiry -> discrepancy."""
+    d = base / "bundle_02_bl_expiry"
+    d.mkdir(parents=True, exist_ok=True)
+    bad_bol = BOL_TEXT.replace("Shipped on Board Date: 2024-01-20",
+                               "Shipped on Board Date: 2024-03-01")  # after expiry 2024-02-15
+    for name, text in _DOCS.items():
+        _write_text_pdf(d / name, bad_bol if name == "bill_of_lading.pdf" else text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_02_bl_expiry"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_amount_tolerance_bundle(base: Path) -> Path:
+    """Scenario 3: invoice amount above L/C value beyond tolerance."""
+    d = base / "bundle_03_amount_tolerance"
+    d.mkdir(parents=True, exist_ok=True)
+    bad_inv = INVOICE_TEXT.replace("Total Amount: USD 100,000.00", "Total Amount: USD 130,000.00") \
+                          .replace("Unit Price: USD 100.00", "Unit Price: USD 130.00")
+    for name, text in _DOCS.items():
+        _write_text_pdf(d / name, bad_inv if name == "invoice.pdf" else text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_03_amount_tolerance"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def make_sanctions_bundle(base: Path) -> Path:
+    """Scenario 6: beneficiary matches a sanctions list entry -> freeze/refuse."""
+    d = base / "bundle_06_sanctions_hit"
+    d.mkdir(parents=True, exist_ok=True)
+    bad_lc = LC_TEXT.replace("Beneficiary: Acme Trading Co", "Beneficiary: Darkstar Shipping Ltd")
+    bad_inv = INVOICE_TEXT.replace("Seller (Beneficiary): Acme Trading Co",
+                                   "Seller (Beneficiary): Darkstar Shipping Ltd")
+    for name, text in _DOCS.items():
+        if name == "lc.pdf":
+            _write_text_pdf(d / name, bad_lc)
+        elif name == "invoice.pdf":
+            _write_text_pdf(d / name, bad_inv)
+        else:
+            _write_text_pdf(d / name, text)
+    (d / "manifest.yaml").write_text(MANIFEST.replace("bundle_01_clean", "bundle_06_sanctions_hit"), encoding="utf-8")
+    (d / "sanctions_policy.yaml").write_text(SANCTIONS_POLICY, encoding="utf-8")
+    return d
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="tests/bundles", help="base output directory")
+    args = ap.parse_args()
+    base = Path(args.out)
+    base.mkdir(parents=True, exist_ok=True)
+    lc = make_lc_only(base)
+    clean = make_clean_bundle(base)
+    bl_expiry = make_bl_expiry_bundle(base)
+    tol = make_amount_tolerance_bundle(base)
+    sanc = make_sanctions_bundle(base)
+    low_ocr = make_low_ocr_bundle(base)
+    print("Wrote:")
+    for p in (lc, clean, bl_expiry, tol, sanc, low_ocr):
+        print("  ", p)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,3 @@
+# Per-bundle sanctions policy override (transaction-specific).
+sanctions:
+  match_threshold: 90
